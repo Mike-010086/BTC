@@ -3,14 +3,20 @@
 //
 // Strategy (all decisions on a bar's close, filled at the next bar's open):
 //   - Momentum: the trailing LOOK-bar return of the close, m = c[k] / c[k-LOOK] - 1.
-//   - Entry, when flat and not cooling down: m > +0.35% -> buy with all cash.
+//   - Entry, when flat and not cooling down: m > +0.35% and the short CONF-bar
+//     return is also positive -> buy with all cash. The confirmation keeps the
+//     bot out of entries whose last half hour has already rolled over, the
+//     classic whipsaw at the tail of a move the long window still scores as up.
 //     A full-size round trip costs roughly 30-40 bps in fees, slippage and pool
 //     impact at the dev window's depths, so the threshold sits well above the
 //     cost of trading; below it the bot stays in cash and pays nothing.
 //   - Exit, when holding: m < -0.35% (the move that justified the entry is over),
 //     or the close falls 3% under the highest close since entry (trailing stop),
-//     or 5% under the entry close (hard stop). The two stops are insurance for
-//     the unseen race window; on the dev window every exit came from momentum.
+//     or 5% under the entry close (hard stop). Once the best close since entry
+//     is 1% above the entry close, the trailing stop tightens to 1.5%: a move
+//     that already paid is not given all the way back while the bot waits for
+//     the slow momentum exit. The stops are insurance for the unseen race
+//     window; on the dev window every exit came from momentum.
 //   - After an exit, a 15-bar cooldown keeps the bot from re-entering a move it
 //     just left; it never averages down and never holds more than one position.
 //   - Every order caps slippage at 300 bps past the close it was decided on.
@@ -31,12 +37,19 @@ import { runBars } from './vendor/makefun-bars.ts';
 const SYMBOL = 'CBBTC';
 /** Trailing-return lookback, in bars (minutes). */
 const LOOK = 120;
+/** Short lookback that must agree (positive return) before an entry. */
+const CONF = 30;
 /** Enter when the trailing return is above this. */
 const TIN = 0.0035;
 /** Exit when the trailing return falls below this. */
 const XOUT = -0.0035;
 /** Trailing stop: exit at this fraction under the best close since entry. */
 const TRAIL = 0.03;
+/** Once the best close is this far above the entry close, the position has a
+ *  real gain worth protecting and the trailing stop tightens to TRAIL_LOCK. */
+const LOCK_AT = 0.01;
+/** Tightened trailing stop once the gain lock is armed. */
+const TRAIL_LOCK = 0.015;
 /** Hard stop: exit at this fraction under the entry close. */
 const STOP = 0.05;
 /** Bars to stay flat after an exit before any new entry. */
@@ -68,7 +81,8 @@ await runBars({
     const held = state.positions.get(SYMBOL);
     if (held !== undefined && held.qty > 0n) {
       if (c > peak) peak = c;
-      if (mom < XOUT || c <= peak * (1 - TRAIL) || c <= entry * (1 - STOP)) {
+      const trail = peak >= entry * (1 + LOCK_AT) ? TRAIL_LOCK : TRAIL;
+      if (mom < XOUT || c <= peak * (1 - trail) || c <= entry * (1 - STOP)) {
         cool = COOL;
         return [{ side: 'sell', symbol: SYMBOL, qty: held.qty, max_slippage_bps: MAX_SLIPPAGE_BPS }];
       }
@@ -78,7 +92,7 @@ await runBars({
       cool--;
       return [];
     }
-    if (mom > TIN) {
+    if (mom > TIN && c / closes[k - CONF] - 1 > 0) {
       const notional = state.cash;
       if (notional < MIN_NOTIONAL) return [];
       peak = c;

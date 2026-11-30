@@ -10,9 +10,11 @@ kit SDK shim in `vendor/makefun-bars.ts` (byte-identical copy of the kit's
 
 Long-only momentum switch on 1-minute CBBTC closes:
 
-- **Entry:** trailing 120-bar return above **+0.35%** → buy with all cash.
+- **Entry:** trailing 120-bar return above **+0.35%**, confirmed by a positive
+  trailing 30-bar return → buy with all cash.
 - **Exit:** trailing return below **−0.35%**, or close 3% under the best close
-  since entry (trailing stop), or 5% under the entry close (hard stop).
+  since entry (trailing stop, tightening to 1.5% once the best close is 1%
+  above the entry close), or 5% under the entry close (hard stop).
 - 15-bar cooldown after each exit; one position at a time; every order caps
   slippage at 300 bps.
 
